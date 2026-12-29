@@ -349,7 +349,7 @@ We take backwards-compatibility seriously and work hard to ensure you can rely o
 
 ## Feedback
 
-Report a problem or request a feature in [tabstack-feedback](https://github.com/Mozilla-Ocho/tabstack-feedback/issues/new/choose). Include the SDK version and, when relevant, the `x-trace-id` response header: on a thrown `APIError`, read `err.headers.get('x-trace-id')` (see [Handling errors](#handling-errors)); on a successful or streaming response, see [Accessing raw Response data](#accessing-raw-response-data-eg-headers). Never paste API keys or personal data into an issue.
+Report a problem or request a feature in [tabstack-feedback](https://github.com/Mozilla-Ocho/tabstack-feedback/issues/new/choose). Include the SDK version and, when relevant, the `x-trace-id` response header: on a thrown `APIError`, read `err.headers?.get('x-trace-id')` (connection errors and timeouts have no response, so no trace ID) (see [Handling errors](#handling-errors)); on a successful or streaming response, see [Accessing raw Response data](#accessing-raw-response-data-eg-headers). Never paste API keys or personal data into an issue.
 
 ## Requirements
 
