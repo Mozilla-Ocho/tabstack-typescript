@@ -149,7 +149,7 @@ for await (const event of stream) {
 
 ### Timeouts
 
-Requests time out after 1 minute by default. `client.agent.automate()` and `client.agent.research()` default to 10 minutes unless you set a `timeout` on the client or on the call. For those two methods, the timeout covers only the wait for the stream to open, not the run itself; to bound a whole run, pass `signal: AbortSignal.timeout(ms)` in the request options. You can configure this with a `timeout` option:
+Requests time out after 1 minute by default. `client.agent.automate()` and `client.agent.research()` default to 10 minutes unless you set a `timeout` on the client or on the call. For those two methods, the timeout covers only the wait for the stream to open, not the run itself. You can configure this with a `timeout` option:
 
 <!-- prettier-ignore -->
 ```ts
@@ -167,7 +167,7 @@ for await (const event of stream) {
 }
 ```
 
-On timeout, an `APIConnectionTimeoutError` is thrown.
+If a request times out before the response (or the stream) opens, an `APIConnectionTimeoutError` is thrown.
 
 Note that requests which time out will be [retried twice by default](#retries).
 
