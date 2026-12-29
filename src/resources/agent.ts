@@ -155,10 +155,13 @@ export type AutomateEvent =
   | AutomateEvent.V1AutomateEventComplete
   | AutomateEvent.V1AutomateEventDone
   | AutomateEvent.V1AutomateEventError
+  | AutomateEvent.V1AutomateEventFirewallBlockedNonInteractive
   | AutomateEvent.V1AutomateEventInteractiveFormDataError
   | AutomateEvent.V1AutomateEventInteractiveFormDataRequest
   | AutomateEvent.V1AutomateEventSystemDebugCompression
   | AutomateEvent.V1AutomateEventSystemDebugMessage
+  | AutomateEvent.V1AutomateEventSystemDebugNoToolCall
+  | AutomateEvent.V1AutomateEventSystemDebugToolDrop
   | AutomateEvent.V1AutomateEventTaskAborted
   | AutomateEvent.V1AutomateEventTaskCompleted
   | AutomateEvent.V1AutomateEventTaskMetrics
@@ -167,7 +170,8 @@ export type AutomateEvent =
   | AutomateEvent.V1AutomateEventTaskStarted
   | AutomateEvent.V1AutomateEventTaskTraceContext
   | AutomateEvent.V1AutomateEventTaskValidated
-  | AutomateEvent.V1AutomateEventTaskValidationError;
+  | AutomateEvent.V1AutomateEventTaskValidationError
+  | AutomateEvent.V1AutomateEventToolExecutionError;
 
 export namespace AutomateEvent {
   /**
@@ -488,7 +492,7 @@ export namespace AutomateEvent {
         }
 
         /**
-         * Image content part of a prompt. It contains an image.
+         * @deprecated Deprecated by the upstream schema.
          */
         export interface Image {
           /**
@@ -496,8 +500,14 @@ export namespace AutomateEvent {
            *
            * - data: a base64-encoded string, a Uint8Array, an ArrayBuffer, or a Buffer
            * - URL: a URL that points to the image
+           * - ProviderReference: a provider reference from `uploadFile`
            */
-          image: string | Image.UnionMember1 | Image.ByteLength | AgentAPI.V1GlobalBuffer;
+          image:
+            | string
+            | Image.UnionMember1
+            | Image.ByteLength
+            | AgentAPI.V1GlobalBuffer
+            | { [key: string]: string };
 
           type: 'image';
 
@@ -554,15 +564,34 @@ export namespace AutomateEvent {
          */
         export interface File {
           /**
-           * File data. Can either be:
+           * File data. Either a tagged shape or a bare shorthand:
            *
-           * - data: a base64-encoded string, a Uint8Array, an ArrayBuffer, or a Buffer
-           * - URL: a URL that points to the image
+           * - `{ type: 'data', data }` or bare `DataContent`: raw bytes (base64 string,
+           *   Uint8Array, ArrayBuffer, Buffer)
+           * - `{ type: 'url', url }` or bare `URL`: a URL that points to the file
+           * - `{ type: 'reference', reference }` or bare `ProviderReference`: a provider
+           *   reference from `uploadFile`
+           * - `{ type: 'text', text }`: inline text content (tagged only)
            */
-          data: string | File.UnionMember1 | File.ByteLength | AgentAPI.V1GlobalBuffer;
+          data:
+            | File.Data
+            | File.URL
+            | File.Reference
+            | File.Text
+            | string
+            | File.UnionMember5
+            | File.ByteLength
+            | AgentAPI.V1GlobalBuffer
+            | { [key: string]: string };
 
           /**
-           * IANA media type of the file.
+           * Either a full IANA media type (`type/subtype`, e.g. `image/png`) or just the
+           * top-level IANA segment (e.g. `image`, `audio`, `video`, `text`).
+           *
+           * `*`-subtype wildcards (e.g. `image/*`) are normalized as equivalent to the
+           * top-level segment alone (e.g. `image`). Providers can use the helpers in
+           * `@ai-sdk/provider-utils` (`isFullMediaType`, `getTopLevelMediaType`,
+           * `detectMediaType`) to resolve the field according to their API requirements.
            */
           mediaType: string;
 
@@ -591,8 +620,91 @@ export namespace AutomateEvent {
         }
 
         export namespace File {
-          export interface UnionMember1 {
-            buffer: UnionMember1.Buffer;
+          /**
+           * File data variant containing raw bytes (`Uint8Array`, `ArrayBuffer`, or
+           * `Buffer`) or a base64-encoded string.
+           *
+           * This is slightly more permissive than `SharedV4FileDataData`.
+           */
+          export interface Data {
+            /**
+             * Data content. Can either be a base64-encoded string, a Uint8Array, an
+             * ArrayBuffer, or a Buffer.
+             */
+            data: string | Data.UnionMember1 | Data.ByteLength | AgentAPI.V1GlobalBuffer;
+
+            type: 'data';
+          }
+
+          export namespace Data {
+            export interface UnionMember1 {
+              buffer: UnionMember1.Buffer;
+
+              byteLength: number;
+
+              byteOffset: number;
+
+              BYTES_PER_ELEMENT: number;
+
+              length: number;
+
+              [k: string]: number | UnionMember1.Buffer | undefined;
+            }
+
+            export namespace UnionMember1 {
+              export interface Buffer {
+                byteLength: number;
+              }
+            }
+
+            export interface ByteLength {
+              byteLength: number;
+            }
+          }
+
+          /**
+           * File data variant containing a URL that points to the file.
+           */
+          export interface URL {
+            type: 'url';
+
+            url: string;
+          }
+
+          /**
+           * File data variant containing a provider reference (`{ [provider]: id }`).
+           */
+          export interface Reference {
+            /**
+             * A mapping of provider names to provider-specific file identifiers.
+             *
+             * Provider references allow files to be identified across different providers
+             * without re-uploading, by storing each provider's own identifier for the same
+             * logical file.
+             *
+             * `ts { "openai": "file-abc123", "anthropic": "file-xyz789" } `
+             *
+             * The `type?: never` constraint excludes any object that has a `type` property, so
+             * a `SharedV4ProviderReference` cannot be confused with a tagged file-data shape
+             * (e.g. `{ type: 'data', data }` or `{ type: 'reference', reference }`) when both
+             * appear in the same union.
+             */
+            reference: { [key: string]: string };
+
+            type: 'reference';
+          }
+
+          /**
+           * File data variant containing inline text content (e.g. an inline text document).
+           */
+          export interface Text {
+            text: string;
+
+            type: 'text';
+          }
+
+          export interface UnionMember5 {
+            buffer: UnionMember5.Buffer;
 
             byteLength: number;
 
@@ -602,10 +714,10 @@ export namespace AutomateEvent {
 
             length: number;
 
-            [k: string]: number | UnionMember1.Buffer | undefined;
+            [k: string]: number | UnionMember5.Buffer | undefined;
           }
 
-          export namespace UnionMember1 {
+          export namespace UnionMember5 {
             export interface Buffer {
               byteLength: number;
             }
@@ -630,8 +742,10 @@ export namespace AutomateEvent {
           | string
           | Array<
               | Assistant.Text
+              | Assistant.Custom
               | Assistant.File
               | Assistant.Reasoning
+              | Assistant.ReasoningFile
               | Assistant.ToolCall
               | Assistant.ToolResult
               | Assistant.ToolApprovalRequest
@@ -686,19 +800,67 @@ export namespace AutomateEvent {
         }
 
         /**
+         * Custom content part of a prompt. It contains no standardized payload beyond
+         * provider-specific options.
+         */
+        export interface Custom {
+          /**
+           * The kind of custom content, in the format `{provider}.{provider-type}`.
+           */
+          kind: string;
+
+          type: 'custom';
+
+          /**
+           * Additional provider-specific metadata. They are passed through to the provider
+           * from the AI SDK and enable provider-specific functionality that can be fully
+           * encapsulated in the provider.
+           */
+          providerOptions?: {
+            [key: string]: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                | Array<string | number | boolean | unknown | Array<unknown> | null>;
+            };
+          };
+        }
+
+        /**
          * File content part of a prompt. It contains a file.
          */
         export interface File {
           /**
-           * File data. Can either be:
+           * File data. Either a tagged shape or a bare shorthand:
            *
-           * - data: a base64-encoded string, a Uint8Array, an ArrayBuffer, or a Buffer
-           * - URL: a URL that points to the image
+           * - `{ type: 'data', data }` or bare `DataContent`: raw bytes (base64 string,
+           *   Uint8Array, ArrayBuffer, Buffer)
+           * - `{ type: 'url', url }` or bare `URL`: a URL that points to the file
+           * - `{ type: 'reference', reference }` or bare `ProviderReference`: a provider
+           *   reference from `uploadFile`
+           * - `{ type: 'text', text }`: inline text content (tagged only)
            */
-          data: string | File.UnionMember1 | File.ByteLength | AgentAPI.V1GlobalBuffer;
+          data:
+            | File.Data
+            | File.URL
+            | File.Reference
+            | File.Text
+            | string
+            | File.UnionMember5
+            | File.ByteLength
+            | AgentAPI.V1GlobalBuffer
+            | { [key: string]: string };
 
           /**
-           * IANA media type of the file.
+           * Either a full IANA media type (`type/subtype`, e.g. `image/png`) or just the
+           * top-level IANA segment (e.g. `image`, `audio`, `video`, `text`).
+           *
+           * `*`-subtype wildcards (e.g. `image/*`) are normalized as equivalent to the
+           * top-level segment alone (e.g. `image`). Providers can use the helpers in
+           * `@ai-sdk/provider-utils` (`isFullMediaType`, `getTopLevelMediaType`,
+           * `detectMediaType`) to resolve the field according to their API requirements.
            */
           mediaType: string;
 
@@ -727,8 +889,91 @@ export namespace AutomateEvent {
         }
 
         export namespace File {
-          export interface UnionMember1 {
-            buffer: UnionMember1.Buffer;
+          /**
+           * File data variant containing raw bytes (`Uint8Array`, `ArrayBuffer`, or
+           * `Buffer`) or a base64-encoded string.
+           *
+           * This is slightly more permissive than `SharedV4FileDataData`.
+           */
+          export interface Data {
+            /**
+             * Data content. Can either be a base64-encoded string, a Uint8Array, an
+             * ArrayBuffer, or a Buffer.
+             */
+            data: string | Data.UnionMember1 | Data.ByteLength | AgentAPI.V1GlobalBuffer;
+
+            type: 'data';
+          }
+
+          export namespace Data {
+            export interface UnionMember1 {
+              buffer: UnionMember1.Buffer;
+
+              byteLength: number;
+
+              byteOffset: number;
+
+              BYTES_PER_ELEMENT: number;
+
+              length: number;
+
+              [k: string]: number | UnionMember1.Buffer | undefined;
+            }
+
+            export namespace UnionMember1 {
+              export interface Buffer {
+                byteLength: number;
+              }
+            }
+
+            export interface ByteLength {
+              byteLength: number;
+            }
+          }
+
+          /**
+           * File data variant containing a URL that points to the file.
+           */
+          export interface URL {
+            type: 'url';
+
+            url: string;
+          }
+
+          /**
+           * File data variant containing a provider reference (`{ [provider]: id }`).
+           */
+          export interface Reference {
+            /**
+             * A mapping of provider names to provider-specific file identifiers.
+             *
+             * Provider references allow files to be identified across different providers
+             * without re-uploading, by storing each provider's own identifier for the same
+             * logical file.
+             *
+             * `ts { "openai": "file-abc123", "anthropic": "file-xyz789" } `
+             *
+             * The `type?: never` constraint excludes any object that has a `type` property, so
+             * a `SharedV4ProviderReference` cannot be confused with a tagged file-data shape
+             * (e.g. `{ type: 'data', data }` or `{ type: 'reference', reference }`) when both
+             * appear in the same union.
+             */
+            reference: { [key: string]: string };
+
+            type: 'reference';
+          }
+
+          /**
+           * File data variant containing inline text content (e.g. an inline text document).
+           */
+          export interface Text {
+            text: string;
+
+            type: 'text';
+          }
+
+          export interface UnionMember5 {
+            buffer: UnionMember5.Buffer;
 
             byteLength: number;
 
@@ -738,10 +983,10 @@ export namespace AutomateEvent {
 
             length: number;
 
-            [k: string]: number | UnionMember1.Buffer | undefined;
+            [k: string]: number | UnionMember5.Buffer | undefined;
           }
 
-          export namespace UnionMember1 {
+          export namespace UnionMember5 {
             export interface Buffer {
               byteLength: number;
             }
@@ -778,6 +1023,135 @@ export namespace AutomateEvent {
                 | Array<string | number | boolean | unknown | Array<unknown> | null>;
             };
           };
+        }
+
+        /**
+         * Reasoning file content part of a prompt. It contains a file generated as part of
+         * reasoning.
+         */
+        export interface ReasoningFile {
+          /**
+           * Reasoning file data.
+           *
+           * Reasoning files originate from a model's reasoning output and are always raw
+           * bytes or a fetchable URL. Unlike `FilePart.data`, the `reference` and `text`
+           * shapes are not supported here: provider references describe files uploaded by
+           * the user (not produced as model output), and reasoning text is carried by
+           * `ReasoningPart` rather than as a file.
+           *
+           * Either a tagged shape or a bare shorthand:
+           *
+           * - `{ type: 'data', data }` or bare `DataContent`: raw bytes (base64 string,
+           *   Uint8Array, ArrayBuffer, Buffer)
+           * - `{ type: 'url', url }` or bare `URL`: a URL that points to the file
+           */
+          data:
+            | ReasoningFile.Data
+            | ReasoningFile.URL
+            | string
+            | ReasoningFile.UnionMember3
+            | ReasoningFile.ByteLength
+            | AgentAPI.V1GlobalBuffer;
+
+          /**
+           * IANA media type of the file.
+           */
+          mediaType: string;
+
+          type: 'reasoning-file';
+
+          /**
+           * Additional provider-specific metadata. They are passed through to the provider
+           * from the AI SDK and enable provider-specific functionality that can be fully
+           * encapsulated in the provider.
+           */
+          providerOptions?: {
+            [key: string]: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                | Array<string | number | boolean | unknown | Array<unknown> | null>;
+            };
+          };
+        }
+
+        export namespace ReasoningFile {
+          /**
+           * File data variant containing raw bytes (`Uint8Array`, `ArrayBuffer`, or
+           * `Buffer`) or a base64-encoded string.
+           *
+           * This is slightly more permissive than `SharedV4FileDataData`.
+           */
+          export interface Data {
+            /**
+             * Data content. Can either be a base64-encoded string, a Uint8Array, an
+             * ArrayBuffer, or a Buffer.
+             */
+            data: string | Data.UnionMember1 | Data.ByteLength | AgentAPI.V1GlobalBuffer;
+
+            type: 'data';
+          }
+
+          export namespace Data {
+            export interface UnionMember1 {
+              buffer: UnionMember1.Buffer;
+
+              byteLength: number;
+
+              byteOffset: number;
+
+              BYTES_PER_ELEMENT: number;
+
+              length: number;
+
+              [k: string]: number | UnionMember1.Buffer | undefined;
+            }
+
+            export namespace UnionMember1 {
+              export interface Buffer {
+                byteLength: number;
+              }
+            }
+
+            export interface ByteLength {
+              byteLength: number;
+            }
+          }
+
+          /**
+           * File data variant containing a URL that points to the file.
+           */
+          export interface URL {
+            type: 'url';
+
+            url: string;
+          }
+
+          export interface UnionMember3 {
+            buffer: UnionMember3.Buffer;
+
+            byteLength: number;
+
+            byteOffset: number;
+
+            BYTES_PER_ELEMENT: number;
+
+            length: number;
+
+            [k: string]: number | UnionMember3.Buffer | undefined;
+          }
+
+          export namespace UnionMember3 {
+            export interface Buffer {
+              byteLength: number;
+            }
+          }
+
+          export interface ByteLength {
+            byteLength: number;
+          }
         }
 
         /**
@@ -1022,13 +1396,15 @@ export namespace AutomateEvent {
 
             value: Array<
               | Content.Text
-              | Content.Media
+              | Content.File
               | Content.FileData
               | Content.FileURL
               | Content.FileID
+              | Content.FileReference
               | Content.ImageData
               | Content.ImageURL
               | Content.ImageFileID
+              | Content.ImageFileReference
               | Content.Custom
             >;
           }
@@ -1057,15 +1433,134 @@ export namespace AutomateEvent {
               };
             }
 
-            export interface Media {
-              data: string;
-
-              mediaType: string;
+            export interface File {
+              /**
+               * File data as a tagged discriminated union:
+               *
+               * - `{ type: 'data', data }`: raw bytes (base64 string, Uint8Array, ArrayBuffer,
+               *   Buffer)
+               * - `{ type: 'url', url }`: a URL that points to the file
+               * - `{ type: 'reference', reference }`: a provider reference from `uploadFile`
+               * - `{ type: 'text', text }`: inline text content (e.g. an inline text document)
+               */
+              data: File.Data | File.URL | File.Reference | File.Text;
 
               /**
-               * @deprecated Deprecated by the upstream schema.
+               * Either a full IANA media type (`type/subtype`, e.g. `image/png`) or just the
+               * top-level IANA segment (e.g. `image`, `audio`, `video`, `text`).
+               *
+               * `*`-subtype wildcards (e.g. `image/*`) are normalized as equivalent to the
+               * top-level segment alone (e.g. `image`). Providers can use the helpers in
+               * `@ai-sdk/provider-utils` (`isFullMediaType`, `getTopLevelMediaType`,
+               * `detectMediaType`) to resolve the field according to their API requirements.
                */
-              type: 'media';
+              mediaType: string;
+
+              type: 'file';
+
+              /**
+               * Optional filename of the file.
+               */
+              filename?: string;
+
+              /**
+               * Provider-specific options.
+               */
+              providerOptions?: {
+                [key: string]: {
+                  [key: string]:
+                    | string
+                    | number
+                    | boolean
+                    | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                    | Array<string | number | boolean | unknown | Array<unknown> | null>;
+                };
+              };
+            }
+
+            export namespace File {
+              /**
+               * File data variant containing raw bytes (`Uint8Array`, `ArrayBuffer`, or
+               * `Buffer`) or a base64-encoded string.
+               *
+               * This is slightly more permissive than `SharedV4FileDataData`.
+               */
+              export interface Data {
+                /**
+                 * Data content. Can either be a base64-encoded string, a Uint8Array, an
+                 * ArrayBuffer, or a Buffer.
+                 */
+                data: string | Data.UnionMember1 | Data.ByteLength | AgentAPI.V1GlobalBuffer;
+
+                type: 'data';
+              }
+
+              export namespace Data {
+                export interface UnionMember1 {
+                  buffer: UnionMember1.Buffer;
+
+                  byteLength: number;
+
+                  byteOffset: number;
+
+                  BYTES_PER_ELEMENT: number;
+
+                  length: number;
+
+                  [k: string]: number | UnionMember1.Buffer | undefined;
+                }
+
+                export namespace UnionMember1 {
+                  export interface Buffer {
+                    byteLength: number;
+                  }
+                }
+
+                export interface ByteLength {
+                  byteLength: number;
+                }
+              }
+
+              /**
+               * File data variant containing a URL that points to the file.
+               */
+              export interface URL {
+                type: 'url';
+
+                url: string;
+              }
+
+              /**
+               * File data variant containing a provider reference (`{ [provider]: id }`).
+               */
+              export interface Reference {
+                /**
+                 * A mapping of provider names to provider-specific file identifiers.
+                 *
+                 * Provider references allow files to be identified across different providers
+                 * without re-uploading, by storing each provider's own identifier for the same
+                 * logical file.
+                 *
+                 * `ts { "openai": "file-abc123", "anthropic": "file-xyz789" } `
+                 *
+                 * The `type?: never` constraint excludes any object that has a `type` property, so
+                 * a `SharedV4ProviderReference` cannot be confused with a tagged file-data shape
+                 * (e.g. `{ type: 'data', data }` or `{ type: 'reference', reference }`) when both
+                 * appear in the same union.
+                 */
+                reference: { [key: string]: string };
+
+                type: 'reference';
+              }
+
+              /**
+               * File data variant containing inline text content (e.g. an inline text document).
+               */
+              export interface Text {
+                text: string;
+
+                type: 'text';
+              }
             }
 
             export interface FileData {
@@ -1079,6 +1574,9 @@ export namespace AutomateEvent {
                */
               mediaType: string;
 
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
               type: 'file-data';
 
               /**
@@ -1102,12 +1600,20 @@ export namespace AutomateEvent {
             }
 
             export interface FileURL {
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
               type: 'file-url';
 
               /**
                * URL of the file.
                */
               url: string;
+
+              /**
+               * IANA media type.
+               */
+              mediaType?: string;
 
               /**
                * Provider-specific options.
@@ -1134,7 +1640,37 @@ export namespace AutomateEvent {
                */
               fileId: string | { [key: string]: string };
 
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
               type: 'file-id';
+
+              /**
+               * Provider-specific options.
+               */
+              providerOptions?: {
+                [key: string]: {
+                  [key: string]:
+                    | string
+                    | number
+                    | boolean
+                    | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                    | Array<string | number | boolean | unknown | Array<unknown> | null>;
+                };
+              };
+            }
+
+            export interface FileReference {
+              /**
+               * Provider-specific references for the file. The key is the provider name, e.g.
+               * 'openai' or 'anthropic'.
+               */
+              providerReference: { [key: string]: string };
+
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
+              type: 'file-reference';
 
               /**
                * Provider-specific options.
@@ -1163,7 +1699,7 @@ export namespace AutomateEvent {
               mediaType: string;
 
               /**
-               * Images that are referenced using base64 encoded data.
+               * @deprecated Deprecated by the upstream schema.
                */
               type: 'image-data';
 
@@ -1184,7 +1720,7 @@ export namespace AutomateEvent {
 
             export interface ImageURL {
               /**
-               * Images that are referenced using a URL.
+               * @deprecated Deprecated by the upstream schema.
                */
               type: 'image-url';
 
@@ -1219,9 +1755,36 @@ export namespace AutomateEvent {
               fileId: string | { [key: string]: string };
 
               /**
-               * Images that are referenced using a provider file id.
+               * @deprecated Deprecated by the upstream schema.
                */
               type: 'image-file-id';
+
+              /**
+               * Provider-specific options.
+               */
+              providerOptions?: {
+                [key: string]: {
+                  [key: string]:
+                    | string
+                    | number
+                    | boolean
+                    | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                    | Array<string | number | boolean | unknown | Array<unknown> | null>;
+                };
+              };
+            }
+
+            export interface ImageFileReference {
+              /**
+               * Provider-specific references for the image file. The key is the provider name,
+               * e.g. 'openai' or 'anthropic'.
+               */
+              providerReference: { [key: string]: string };
+
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
+              type: 'image-file-reference';
 
               /**
                * Provider-specific options.
@@ -1277,6 +1840,17 @@ export namespace AutomateEvent {
           toolCallId: string;
 
           type: 'tool-approval-request';
+
+          /**
+           * Flag indicating whether the tool was automatically approved or denied.
+           */
+          isAutomatic?: boolean;
+
+          /**
+           * HMAC-SHA256 signature binding this approval to its tool call. Present only when
+           * `experimental_toolApprovalSecret` is configured.
+           */
+          signature?: string;
         }
       }
 
@@ -1505,13 +2079,15 @@ export namespace AutomateEvent {
 
             value: Array<
               | Content.Text
-              | Content.Media
+              | Content.File
               | Content.FileData
               | Content.FileURL
               | Content.FileID
+              | Content.FileReference
               | Content.ImageData
               | Content.ImageURL
               | Content.ImageFileID
+              | Content.ImageFileReference
               | Content.Custom
             >;
           }
@@ -1540,15 +2116,134 @@ export namespace AutomateEvent {
               };
             }
 
-            export interface Media {
-              data: string;
-
-              mediaType: string;
+            export interface File {
+              /**
+               * File data as a tagged discriminated union:
+               *
+               * - `{ type: 'data', data }`: raw bytes (base64 string, Uint8Array, ArrayBuffer,
+               *   Buffer)
+               * - `{ type: 'url', url }`: a URL that points to the file
+               * - `{ type: 'reference', reference }`: a provider reference from `uploadFile`
+               * - `{ type: 'text', text }`: inline text content (e.g. an inline text document)
+               */
+              data: File.Data | File.URL | File.Reference | File.Text;
 
               /**
-               * @deprecated Deprecated by the upstream schema.
+               * Either a full IANA media type (`type/subtype`, e.g. `image/png`) or just the
+               * top-level IANA segment (e.g. `image`, `audio`, `video`, `text`).
+               *
+               * `*`-subtype wildcards (e.g. `image/*`) are normalized as equivalent to the
+               * top-level segment alone (e.g. `image`). Providers can use the helpers in
+               * `@ai-sdk/provider-utils` (`isFullMediaType`, `getTopLevelMediaType`,
+               * `detectMediaType`) to resolve the field according to their API requirements.
                */
-              type: 'media';
+              mediaType: string;
+
+              type: 'file';
+
+              /**
+               * Optional filename of the file.
+               */
+              filename?: string;
+
+              /**
+               * Provider-specific options.
+               */
+              providerOptions?: {
+                [key: string]: {
+                  [key: string]:
+                    | string
+                    | number
+                    | boolean
+                    | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                    | Array<string | number | boolean | unknown | Array<unknown> | null>;
+                };
+              };
+            }
+
+            export namespace File {
+              /**
+               * File data variant containing raw bytes (`Uint8Array`, `ArrayBuffer`, or
+               * `Buffer`) or a base64-encoded string.
+               *
+               * This is slightly more permissive than `SharedV4FileDataData`.
+               */
+              export interface Data {
+                /**
+                 * Data content. Can either be a base64-encoded string, a Uint8Array, an
+                 * ArrayBuffer, or a Buffer.
+                 */
+                data: string | Data.UnionMember1 | Data.ByteLength | AgentAPI.V1GlobalBuffer;
+
+                type: 'data';
+              }
+
+              export namespace Data {
+                export interface UnionMember1 {
+                  buffer: UnionMember1.Buffer;
+
+                  byteLength: number;
+
+                  byteOffset: number;
+
+                  BYTES_PER_ELEMENT: number;
+
+                  length: number;
+
+                  [k: string]: number | UnionMember1.Buffer | undefined;
+                }
+
+                export namespace UnionMember1 {
+                  export interface Buffer {
+                    byteLength: number;
+                  }
+                }
+
+                export interface ByteLength {
+                  byteLength: number;
+                }
+              }
+
+              /**
+               * File data variant containing a URL that points to the file.
+               */
+              export interface URL {
+                type: 'url';
+
+                url: string;
+              }
+
+              /**
+               * File data variant containing a provider reference (`{ [provider]: id }`).
+               */
+              export interface Reference {
+                /**
+                 * A mapping of provider names to provider-specific file identifiers.
+                 *
+                 * Provider references allow files to be identified across different providers
+                 * without re-uploading, by storing each provider's own identifier for the same
+                 * logical file.
+                 *
+                 * `ts { "openai": "file-abc123", "anthropic": "file-xyz789" } `
+                 *
+                 * The `type?: never` constraint excludes any object that has a `type` property, so
+                 * a `SharedV4ProviderReference` cannot be confused with a tagged file-data shape
+                 * (e.g. `{ type: 'data', data }` or `{ type: 'reference', reference }`) when both
+                 * appear in the same union.
+                 */
+                reference: { [key: string]: string };
+
+                type: 'reference';
+              }
+
+              /**
+               * File data variant containing inline text content (e.g. an inline text document).
+               */
+              export interface Text {
+                text: string;
+
+                type: 'text';
+              }
             }
 
             export interface FileData {
@@ -1562,6 +2257,9 @@ export namespace AutomateEvent {
                */
               mediaType: string;
 
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
               type: 'file-data';
 
               /**
@@ -1585,12 +2283,20 @@ export namespace AutomateEvent {
             }
 
             export interface FileURL {
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
               type: 'file-url';
 
               /**
                * URL of the file.
                */
               url: string;
+
+              /**
+               * IANA media type.
+               */
+              mediaType?: string;
 
               /**
                * Provider-specific options.
@@ -1617,7 +2323,37 @@ export namespace AutomateEvent {
                */
               fileId: string | { [key: string]: string };
 
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
               type: 'file-id';
+
+              /**
+               * Provider-specific options.
+               */
+              providerOptions?: {
+                [key: string]: {
+                  [key: string]:
+                    | string
+                    | number
+                    | boolean
+                    | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                    | Array<string | number | boolean | unknown | Array<unknown> | null>;
+                };
+              };
+            }
+
+            export interface FileReference {
+              /**
+               * Provider-specific references for the file. The key is the provider name, e.g.
+               * 'openai' or 'anthropic'.
+               */
+              providerReference: { [key: string]: string };
+
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
+              type: 'file-reference';
 
               /**
                * Provider-specific options.
@@ -1646,7 +2382,7 @@ export namespace AutomateEvent {
               mediaType: string;
 
               /**
-               * Images that are referenced using base64 encoded data.
+               * @deprecated Deprecated by the upstream schema.
                */
               type: 'image-data';
 
@@ -1667,7 +2403,7 @@ export namespace AutomateEvent {
 
             export interface ImageURL {
               /**
-               * Images that are referenced using a URL.
+               * @deprecated Deprecated by the upstream schema.
                */
               type: 'image-url';
 
@@ -1702,9 +2438,36 @@ export namespace AutomateEvent {
               fileId: string | { [key: string]: string };
 
               /**
-               * Images that are referenced using a provider file id.
+               * @deprecated Deprecated by the upstream schema.
                */
               type: 'image-file-id';
+
+              /**
+               * Provider-specific options.
+               */
+              providerOptions?: {
+                [key: string]: {
+                  [key: string]:
+                    | string
+                    | number
+                    | boolean
+                    | { [key: string]: string | number | boolean | unknown | Array<unknown> }
+                    | Array<string | number | boolean | unknown | Array<unknown> | null>;
+                };
+              };
+            }
+
+            export interface ImageFileReference {
+              /**
+               * Provider-specific references for the image file. The key is the provider name,
+               * e.g. 'openai' or 'anthropic'.
+               */
+              providerReference: { [key: string]: string };
+
+              /**
+               * @deprecated Deprecated by the upstream schema.
+               */
+              type: 'image-file-reference';
 
               /**
                * Provider-specific options.
@@ -2096,6 +2859,16 @@ export namespace AutomateEvent {
        * Structured error information for failed tasks
        */
       error?: Data.Error;
+
+      /**
+       * How validation resolved when a final answer was accepted:
+       *
+       * - "accepted": validator returned complete/excellent
+       * - "force-accepted": validator never accepted but maxValidationAttempts was hit
+       * - undefined: no answer was ever accepted (task aborted, max iterations, error,
+       *   or validation rejected without reaching force-accept)
+       */
+      validationOutcome?: 'accepted' | 'force-accepted';
     }
 
     export namespace Data {
@@ -2121,7 +2894,7 @@ export namespace AutomateEvent {
         /**
          * Error codes for task failures
          */
-        code: 'TASK_ABORTED' | 'MAX_ITERATIONS' | 'MAX_ERRORS' | 'TASK_FAILED';
+        code: 'TASK_ABORTED' | 'MAX_ITERATIONS' | 'MAX_ERRORS' | 'TASK_FAILED' | 'ITERATION_TIMEOUT';
 
         /**
          * Human-readable error message
@@ -2186,6 +2959,55 @@ export namespace AutomateEvent {
          * ISO-8601 timestamp
          */
         timestamp: string;
+      }
+    }
+  }
+
+  /**
+   * Envelope for the "firewall:blocked_non_interactive" event from /v1/automate.
+   */
+  export interface V1AutomateEventFirewallBlockedNonInteractive {
+    data: V1AutomateEventFirewallBlockedNonInteractive.Data;
+
+    event: 'firewall:blocked_non_interactive';
+  }
+
+  export namespace V1AutomateEventFirewallBlockedNonInteractive {
+    export interface Data {
+      formActionHostnames: Array<string>;
+
+      iterationId: string;
+
+      kind: 'freeform-fill' | 'form-submission' | 'navigation';
+
+      pageHostname: string | null;
+
+      reason: string;
+
+      remediations: Array<Data.UnionMember0 | Data.UnionMember1 | Data.UnionMember2>;
+
+      timestamp: number;
+    }
+
+    export namespace Data {
+      export interface UnionMember0 {
+        description: string;
+
+        hostnames: Array<string>;
+
+        kind: 'add-trusted-hostnames';
+      }
+
+      export interface UnionMember1 {
+        description: string;
+
+        kind: 'enable-interactive-mode';
+      }
+
+      export interface UnionMember2 {
+        description: string;
+
+        kind: 'enable-unsafe-mode';
       }
     }
   }
@@ -2426,6 +3248,102 @@ export namespace AutomateEvent {
   }
 
   /**
+   * Envelope for the "system:debug_no_tool_call" event from /v1/automate.
+   */
+  export interface V1AutomateEventSystemDebugNoToolCall {
+    /**
+     * Event data for a generation that returned no tool call at all.
+     *
+     * The agent recovers by feeding the error back to the model, but the turn is spent
+     * — so a high rate of these silently drains the iteration budget. The two causes
+     * need opposite fixes and are only distinguishable by `finishReason`: "stop" means
+     * the model answered in prose instead of calling a tool, while "length" means it
+     * was truncated before the call completed.
+     */
+    data: V1AutomateEventSystemDebugNoToolCall.Data;
+
+    event: 'system:debug_no_tool_call';
+  }
+
+  export namespace V1AutomateEventSystemDebugNoToolCall {
+    /**
+     * Event data for a generation that returned no tool call at all.
+     *
+     * The agent recovers by feeding the error back to the model, but the turn is spent
+     * — so a high rate of these silently drains the iteration budget. The two causes
+     * need opposite fixes and are only distinguishable by `finishReason`: "stop" means
+     * the model answered in prose instead of calling a tool, while "length" means it
+     * was truncated before the call completed.
+     */
+    export interface Data {
+      /**
+       * Why the provider stopped generating (e.g. "stop", "length", "content-filter").
+       */
+      finishReason: string;
+
+      iterationId: string;
+
+      /**
+       * Length of the prose the model returned instead of a tool call.
+       */
+      textLength: number;
+
+      /**
+       * Leading characters of that prose, for diagnosis. Truncated.
+       */
+      textPreview: string;
+
+      timestamp: number;
+    }
+  }
+
+  /**
+   * Envelope for the "system:debug_tool_drop" event from /v1/automate.
+   */
+  export interface V1AutomateEventSystemDebugToolDrop {
+    /**
+     * Event data for tool-drop diagnostics: emitted when a provider returns more than
+     * one tool call in a single turn and the extras are dropped. The system prompt
+     * instructs the model to call exactly one tool per turn, but some providers
+     * occasionally return multiple — this event surfaces those cases so they can be
+     * observed instead of silently lost.
+     */
+    data: V1AutomateEventSystemDebugToolDrop.Data;
+
+    event: 'system:debug_tool_drop';
+  }
+
+  export namespace V1AutomateEventSystemDebugToolDrop {
+    /**
+     * Event data for tool-drop diagnostics: emitted when a provider returns more than
+     * one tool call in a single turn and the extras are dropped. The system prompt
+     * instructs the model to call exactly one tool per turn, but some providers
+     * occasionally return multiple — this event surfaces those cases so they can be
+     * observed instead of silently lost.
+     */
+    export interface Data {
+      /**
+       * Number of tool calls that were dropped (returnedCount - 1).
+       */
+      droppedCount: number;
+
+      /**
+       * Names of the dropped tools (in original order, excluding the first).
+       */
+      droppedTools: Array<string>;
+
+      iterationId: string;
+
+      /**
+       * Name of the tool that was kept (first in the provider's response).
+       */
+      keptTool: string;
+
+      timestamp: number;
+    }
+  }
+
+  /**
    * Envelope for the "task:aborted" event from /v1/automate.
    */
   export interface V1AutomateEventTaskAborted {
@@ -2476,6 +3394,18 @@ export namespace AutomateEvent {
       timestamp: number;
 
       success?: boolean;
+
+      /**
+       * How validation resolved when a final answer was accepted:
+       *
+       * - "accepted": validator returned complete/excellent
+       * - "force-accepted": validator never accepted but maxValidationAttempts was hit
+       * - undefined: validation didn't run (task aborted, max iterations, etc.)
+       *
+       * Mirrors `TaskExecutionResult.validationOutcome`; consumers can read the outcome
+       * from this event without needing the function return value.
+       */
+      validationOutcome?: 'accepted' | 'force-accepted';
     }
   }
 
@@ -2501,6 +3431,8 @@ export namespace AutomateEvent {
       stepCount: number;
 
       timestamp: number;
+
+      toolExecutionErrorCount: number;
 
       totalInputTokens: number;
 
@@ -2530,6 +3462,8 @@ export namespace AutomateEvent {
       stepCount: number;
 
       timestamp: number;
+
+      toolExecutionErrorCount: number;
 
       totalInputTokens: number;
 
@@ -2713,6 +3647,48 @@ export namespace AutomateEvent {
       retryCount: number;
 
       timestamp: number;
+    }
+  }
+
+  /**
+   * Envelope for the "tool:execution:error" event from /v1/automate.
+   */
+  export interface V1AutomateEventToolExecutionError {
+    /**
+     * Event data when a tool the model invoked fails during execution.
+     *
+     * This is distinct from AI_GENERATION_ERROR: the model generation step succeeded
+     * (it produced a valid tool call), but executing that tool failed. For browser
+     * actions the failure is also reported via BROWSER_ACTION_COMPLETED (success:
+     * false); this event covers all recoverable tool failures, including non-browser
+     * tools (search, extract) that have no browser-action event.
+     */
+    data: V1AutomateEventToolExecutionError.Data;
+
+    event: 'tool:execution:error';
+  }
+
+  export namespace V1AutomateEventToolExecutionError {
+    /**
+     * Event data when a tool the model invoked fails during execution.
+     *
+     * This is distinct from AI_GENERATION_ERROR: the model generation step succeeded
+     * (it produced a valid tool call), but executing that tool failed. For browser
+     * actions the failure is also reported via BROWSER_ACTION_COMPLETED (success:
+     * false); this event covers all recoverable tool failures, including non-browser
+     * tools (search, extract) that have no browser-action event.
+     */
+    export interface Data {
+      error: string;
+
+      iterationId: string;
+
+      timestamp: number;
+
+      /**
+       * The action/tool name that failed, when available.
+       */
+      action?: string;
     }
   }
 }
