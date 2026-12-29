@@ -67,7 +67,7 @@ for await (const event of stream) {
 }
 ```
 
-`client.agent.automate()` and `client.agent.research()` always stream. They return a `Stream` of `AutomateEvent` or `ResearchEvent`, and the final result arrives in the `complete` event. Both unions include an `error` event, and `AutomateEvent` also ends with a `done` event.
+`client.agent.automate()` and `client.agent.research()` always stream. They return a `Stream` of `AutomateEvent` or `ResearchEvent`, and the final result arrives in the `complete` event. Both unions include an `error` event.
 
 Documentation for each method, request param, and response field are available in docstrings and will appear on hover in most modern editors.
 
@@ -107,7 +107,7 @@ try {
 }
 ```
 
-Errors that happen after the stream opens arrive as events in the stream (an `error` event, or a `complete` event with `success: false`), not as a thrown `APIError`.
+Errors the API reports after the stream opens arrive as events in the stream (an `error` event, or a `complete` event with `success: false`), not as a thrown `APIError`. A network failure while you iterate the stream throws from the `for await` loop.
 
 Error codes are as follows:
 
@@ -148,7 +148,7 @@ for await (const event of stream) {
 
 ### Timeouts
 
-Requests time out after 1 minute by default. `client.agent.automate()` and `client.agent.research()` default to 10 minutes unless you set a client-level `timeout`. You can configure this with a `timeout` option:
+Requests time out after 1 minute by default. `client.agent.automate()` and `client.agent.research()` default to 10 minutes unless you set a `timeout` on the client or on the call. You can configure this with a `timeout` option:
 
 <!-- prettier-ignore -->
 ```ts
@@ -159,7 +159,7 @@ const client = new Tabstack({
 
 // Override per-request:
 const stream = await client.agent.automate({ task: 'Find the top 3 trending repositories and extract their names, descriptions, and star counts' }, {
-  timeout: 5 * 1000,
+  timeout: 15 * 60 * 1000,
 });
 for await (const event of stream) {
   if (event.event === 'complete') console.log(event.data.finalAnswer);
