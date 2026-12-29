@@ -97,6 +97,7 @@ try {
     }
   }
 } catch (err) {
+  // Only errors raised before the stream opens are APIErrors.
   if (err instanceof Tabstack.APIError) {
     console.log(err.status); // 400
     console.log(err.name); // BadRequestError
@@ -148,7 +149,7 @@ for await (const event of stream) {
 
 ### Timeouts
 
-Requests time out after 1 minute by default. `client.agent.automate()` and `client.agent.research()` default to 10 minutes unless you set a `timeout` on the client or on the call. You can configure this with a `timeout` option:
+Requests time out after 1 minute by default. `client.agent.automate()` and `client.agent.research()` default to 10 minutes unless you set a `timeout` on the client or on the call. For those two methods, the timeout covers only the wait for the stream to open, not the run itself; to bound a whole run, pass `signal: AbortSignal.timeout(ms)` in the request options. You can configure this with a `timeout` option:
 
 <!-- prettier-ignore -->
 ```ts
@@ -159,7 +160,7 @@ const client = new Tabstack({
 
 // Override per-request:
 const stream = await client.agent.automate({ task: 'Find the top 3 trending repositories and extract their names, descriptions, and star counts' }, {
-  timeout: 15 * 60 * 1000,
+  timeout: 30 * 1000, // wait up to 30 seconds for the stream to open
 });
 for await (const event of stream) {
   if (event.event === 'complete') console.log(event.data.finalAnswer);
